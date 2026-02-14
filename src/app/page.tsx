@@ -20,6 +20,20 @@ type ApiResponse = {
   fetchedAt: string;
 };
 
+type TrendDirection = "看涨" | "看跌" | "震荡";
+type TrendAnalysis = {
+  direction: TrendDirection;
+  confidence: "高" | "中" | "低";
+  reasoning: string;
+  keyFactors: string[];
+};
+type MarketOutlook = {
+  market: TrendAnalysis;
+  coins: { BTC: TrendAnalysis; ETH: TrendAnalysis };
+  analyzedItemCount: number;
+  generatedAt: string;
+};
+
 // Must mirror DEFAULT_SOURCES ids in src/lib/feeds.ts
 const SOURCE_IDS = ["wublockchain", "cointelegraph-cn", "cointelegraph"];
 
@@ -54,6 +68,24 @@ function mergeItems(existing: Item[], incoming: Item[]): Item[] {
   );
 }
 
+function outlookIcon(o: TrendDirection) {
+  if (o === "看涨") return "↑";
+  if (o === "看跌") return "↓";
+  return "→";
+}
+
+function outlookColor(o: TrendDirection) {
+  if (o === "看涨") return "text-emerald-600 dark:text-emerald-400";
+  if (o === "看跌") return "text-rose-600 dark:text-rose-400";
+  return "text-amber-600 dark:text-amber-400";
+}
+
+function outlookBg(o: TrendDirection) {
+  if (o === "看涨") return "border-emerald-200 bg-emerald-50/60 dark:border-emerald-800/60 dark:bg-emerald-950/30";
+  if (o === "看跌") return "border-rose-200 bg-rose-50/60 dark:border-rose-800/60 dark:bg-rose-950/30";
+  return "border-amber-200 bg-amber-50/60 dark:border-amber-800/60 dark:bg-amber-950/30";
+}
+
 export default function Home() {
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -61,6 +93,10 @@ export default function Home() {
 
   const [sourceId, setSourceId] = useState<string>("");
   const [q, setQ] = useState<string>("");
+
+  const [marketOutlook, setMarketOutlook] = useState<MarketOutlook | null>(null);
+  const [outlookLoading, setOutlookLoading] = useState(false);
+  const [outlookError, setOutlookError] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -105,6 +141,30 @@ export default function Home() {
         setError(failures.join("; "));
       }
       setLoading(false);
+    }
+  }
+
+  async function analyzeMarket() {
+    const items = data?.items ?? [];
+    if (items.length === 0) return;
+    setOutlookLoading(true);
+    setOutlookError(null);
+    try {
+      const res = await fetch("/api/btc-outlook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        throw new Error(json.error ?? `HTTP ${res.status}`);
+      }
+      const result = (await res.json()) as MarketOutlook;
+      setMarketOutlook(result);
+    } catch (e: unknown) {
+      setOutlookError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOutlookLoading(false);
     }
   }
 
@@ -188,6 +248,14 @@ export default function Home() {
             >
               {loading ? "刷新中…" : "刷新"}
             </button>
+
+            <button
+              className="h-10 rounded-lg border border-amber-300 bg-amber-50 px-4 text-sm font-medium text-amber-800 shadow-sm hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-900/40"
+              onClick={analyzeMarket}
+              disabled={outlookLoading || !data || data.items.length === 0}
+            >
+              {outlookLoading ? "分析中…" : "分析市场趋势"}
+            </button>
           </div>
         </header>
 
@@ -211,6 +279,100 @@ export default function Home() {
             <span className="rounded-full px-2.5 py-0.5 text-xs font-medium bg-zinc-600/10 text-zinc-700 dark:text-zinc-300 dark:bg-zinc-400/10">
               中性 {sentimentCounts["中性"]}
             </span>
+          </div>
+        )}
+
+        {/* Market Trend Outlook */}
+        {outlookError && (
+          <div className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200">
+            趋势分析失败：{outlookError}
+          </div>
+        )}
+
+        {(outlookLoading || marketOutlook) && (
+          <div className="mt-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">市场趋势分析</span>
+              <div className="flex items-center gap-3">
+                {marketOutlook && !outlookLoading && (
+                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                    基于 {marketOutlook.analyzedItemCount} 条新闻 · {fmt(marketOutlook.generatedAt)} · gpt-4o
+                  </span>
+                )}
+                <button
+                  className="text-xs text-zinc-500 hover:text-zinc-700 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  onClick={analyzeMarket}
+                  disabled={outlookLoading}
+                >
+                  {outlookLoading ? "分析中…" : "重新分析"}
+                </button>
+              </div>
+            </div>
+
+            {/* Skeleton while loading for the first time */}
+            {outlookLoading && !marketOutlook && (
+              <div className="grid gap-3 sm:grid-cols-3 animate-pulse">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-800/60 dark:bg-amber-950/30">
+                    <div className="h-4 w-20 rounded bg-amber-200/80 dark:bg-amber-800/60" />
+                    <div className="mt-3 h-3 w-full rounded bg-amber-200/60 dark:bg-amber-800/40" />
+                    <div className="mt-2 h-3 w-4/5 rounded bg-amber-200/60 dark:bg-amber-800/40" />
+                    <div className="mt-3 flex gap-2">
+                      <div className="h-5 w-16 rounded-full bg-amber-200/60 dark:bg-amber-800/40" />
+                      <div className="h-5 w-20 rounded-full bg-amber-200/60 dark:bg-amber-800/40" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Result cards */}
+            {marketOutlook && (
+              <div className={`grid gap-3 sm:grid-cols-3 transition-opacity ${outlookLoading ? "opacity-50" : ""}`}>
+                {(
+                  [
+                    { key: "market", label: "整体市场", analysis: marketOutlook.market },
+                    { key: "BTC",    label: "BTC",      analysis: marketOutlook.coins.BTC },
+                    { key: "ETH",    label: "ETH",      analysis: marketOutlook.coins.ETH },
+                  ] as const
+                ).map(({ key, label, analysis }) => (
+                  <div
+                    key={key}
+                    className={`rounded-xl border p-4 ${outlookBg(analysis.direction)}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`text-lg font-bold leading-none ${outlookColor(analysis.direction)}`}>
+                        {outlookIcon(analysis.direction)}
+                      </span>
+                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{label}</span>
+                      <span className={`text-sm font-bold ${outlookColor(analysis.direction)}`}>
+                        {analysis.direction}
+                      </span>
+                      <span className="ml-auto rounded-full border border-zinc-200/80 bg-white/60 px-2 py-0.5 text-[11px] text-zinc-500 dark:border-zinc-700/60 dark:bg-zinc-900/40 dark:text-zinc-400">
+                        {analysis.confidence}
+                      </span>
+                    </div>
+
+                    <p className="mt-2.5 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+                      {analysis.reasoning}
+                    </p>
+
+                    {analysis.keyFactors.length > 0 && (
+                      <ul className="mt-2.5 flex flex-wrap gap-1.5">
+                        {analysis.keyFactors.map((f, i) => (
+                          <li
+                            key={i}
+                            className="rounded-full border border-zinc-200/80 bg-white/70 px-2.5 py-0.5 text-[11px] text-zinc-600 dark:border-zinc-700/60 dark:bg-zinc-900/50 dark:text-zinc-300"
+                          >
+                            {f}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
